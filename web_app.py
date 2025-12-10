@@ -1,91 +1,212 @@
 import streamlit as st
-import google.generativeai as genai 
-from googleapiclient.discovery import build
-import requests
-from bs4 import BeautifulSoup 
-import random
-# ✅ 新的寫法 (從雲端保險箱讀取)
-import streamlit as st
 
+# 1. ✅ 設定頁面
+st.set_page_config(
+    page_title="旅遊禁忌搜查官", 
+    page_icon="🌍",
+    layout="centered"
+)
 
-# ================= 🔑 設定區 =================
-# 試著從 Streamlit 的 secrets 讀取，如果讀不到(例如在本機跑)，就跳出提示
-try:
-    SEARCH_API_KEY = st.secrets["SEARCH_API_KEY"]
-    CSE_ID = st.secrets["CSE_ID"]
-    GEMINI_API_KEY = st.secrets["GEMINI_API_KEY"]
-except:
-    st.error("找不到 API Key，請檢查 Secrets 設定！")
-    st.stop()
-# ============================================
+# ================= 📚 內建資料庫 (30國版) =================
+TABOO_DB = {
+    # === 亞洲 ===
+    "日本": """
+    * 🚫 **不要給小費**：服務費已含，給小費反而失禮。
+    * 🚫 **電車禮儀**：禁止講電話，交談請輕聲。
+    * 🚫 **鞋子擺放**：進屋脫鞋，鞋尖要朝向門外。
+    * 🚫 **溫泉刺青**：大部分公共溫泉禁止有刺青者進入。
+    * 🚫 **筷子禁忌**：勿用筷子互傳食物，勿將筷子插在飯上。
+    """,
+    "韓國": """
+    * 🚫 **敬酒禮儀**：晚輩需側面轉身喝酒，不可正對長輩。
+    * 🚫 **餐桌禮儀**：碗必須放在桌上吃，不可端起碗（像乞丐）。
+    * 🚫 **博愛座**：即使空著，年輕人也絕對不能坐老弱婦孺專用座。
+    * 🚫 **AA制**：通常由年長或職位高的人請客，不要搶著付錢。
+    """,
+    "泰國": """
+    * 🚫 **頭部神聖**：絕對不可摸別人的頭（包含小孩）。
+    * 🚫 **尊重皇室**：不可批評皇室，不可踩踏印有國王像的錢幣。
+    * 🚫 **女性與僧侶**：女性嚴禁觸碰僧侶或其袈裟。
+    * 🚫 **寺廟服裝**：不可露肩、露膝。
+    """,
+    "中國": """
+    * 🚫 **送禮禁忌**：不可送「鐘」（諧音送終）、傘（散）、綠帽子。
+    * 🚫 **筷子**：不可敲碗（乞丐行為），不可插在飯上。
+    * 🚫 **政治敏感**：避免在公共場合大聲討論敏感政治議題。
+    """,
+    "越南": """
+    * 🚫 **摸頭**：同樣被視為不禮貌。
+    * 🚫 **手指指人**：用手指指人是不禮貌的，請用手掌。
+    * 🚫 **拍照**：不要隨意拍軍事設施或政府建築。
+    """,
+    "新加坡": """
+    * 🚫 **口香糖**：禁止販售與食用口香糖。
+    * 🚫 **垃圾**：亂丟垃圾罰款極高。
+    * 🚫 **大眾運輸**：地鐵站與車廂內嚴禁飲食（連白開水都不行）。
+    * 🚫 **鳥類**：餵食鴿子是違法的。
+    """,
+    "馬來西亞": """
+    * 🚫 **左手不潔**：遞東西、吃飯務必用右手，左手被視為如廁用的手。
+    * 🚫 **頭部**：不要隨意觸摸別人的頭。
+    * 🚫 **食指**：用右手拇指指人，不要用食指。
+    """,
+    "印度": """
+    * 🚫 **左手禁忌**：左手處理不潔之事，吃飯、握手、遞物請用右手。
+    * 🚫 **腳底**：腳底不要朝向人或神像，也不要用腳碰東西。
+    * 🚫 **搖頭**：印度人的搖頭（晃頭）通常表示「好」或「知道了」，別誤會成拒絕。
+    """,
+    "印尼": """
+    * 🚫 **頭部**：神聖部位，不可觸摸。
+    * 🚫 **左手**：與其他伊斯蘭教國家一樣，視左手為不潔。
+    * 🚫 **賭博**：印尼嚴格禁止賭博。
+    """,
+    "菲律賓": """
+    * 🚫 **嘴唇指物**：菲律賓人習慣用嘟嘴指向某個方向，不要覺得奇怪。
+    * 🚫 **尊稱**：對長輩說話要加 "Po" 或 "Opo" 表示尊敬。
+    * 🚫 **生氣**：在公共場合生氣大吼是非常丟臉且無禮的行為（Losing face）。
+    """,
 
-# 設定頁面標題和圖示
-st.set_page_config(page_title="旅遊禁忌搜查官", page_icon="🌍")
+    # === 歐洲 ===
+    "法國": """
+    * 🚫 **問候**：進入商店不說「Bonjour」（日安）是非常無禮的。
+    * 🚫 **金錢**：法國人不喜歡公開談論薪水或金錢。
+    * 🚫 **用餐**：吃飯時手要放在桌面上（不要放在腿上），不要一直催促服務生。
+    """,
+    "義大利": """
+    * 🚫 **咖啡**：早上11點後不要點卡布奇諾（義大利人認為那是早餐飲料）。
+    * 🚫 **海鮮加起司**：在海鮮義大利麵上撒起司粉是褻瀆美食。
+    * 🚫 **切麵**：吃義大利麵請用捲的，絕對不要用刀切斷。
+    """,
+    "德國": """
+    * 🚫 **守時**：遲到是非常不禮貌的。
+    * 🚫 **闖紅燈**：即使沒車，行人也絕對不會闖紅燈（會被路人罵）。
+    * 🚫 **納粹手勢**：絕對禁止，這是違法的。
+    * 🚫 **生日**：不可以提前祝賀生日，這被視為壞兆頭。
+    """,
+    "英國": """
+    * 🚫 **插隊**：插隊是英國人最痛恨的行為，排隊是全民運動。
+    * 🚫 **手勢**：比「V」手勢時手背朝外是嚴重的髒話（侮辱程度同中指）。
+    * 🚫 **私人問題**：不要問陌生人薪水或體重。
+    """,
+    "西班牙": """
+    * 🚫 **用餐時間**：午餐通常是下午2點，晚餐是晚上9點以後，太早去餐廳可能沒開。
+    * 🚫 **催促**：生活步調較慢，催促服務生是不禮貌的。
+    """,
+    "瑞士": """
+    * 🚫 **噪音**：晚上10點後禁止製造噪音（甚至沖馬桶太大聲也不好）。
+    * 🚫 **垃圾分類**：非常嚴格，亂丟或分類錯誤會被罰款。
+    """,
+    "荷蘭": """
+    * 🚫 **自行車道**：絕對不要走在紅色的自行車道上，會被撞或被罵。
+    * 🚫 **大麻**：雖然合法，但不要在公共場合（非Coffee Shop）隨意吸食。
+    """,
+    "希臘": """
+    * 🚫 **手掌**：張開五指手掌對著人（Moutza）是極度侮辱的手勢。
+    * 🚫 **古蹟**：禁止穿高跟鞋進入古蹟，禁止撿拾石頭帶走。
+    """,
+    "土耳其": """
+    * 🚫 **OK手勢**：比「OK」手勢在土耳其代表指對方是同性戀（具貶義）。
+    * 🚫 **鼻涕**：在公共場合擤鼻涕被視為不禮貌。
+    * 🚫 **清真寺**：女性需包頭巾，入內需脫鞋。
+    """,
+    "俄羅斯": """
+    * 🚫 **門檻**：不要隔著門檻握手，這是不祥之兆。
+    * 🚫 **花束**：送花只能送奇數，偶數是用於葬禮的。
+    * 🚫 **微笑**：對陌生人無故微笑會被認為是傻瓜或有企圖。
+    """,
+    "葡萄牙": """
+    * 🚫 **西班牙語**：不要以為講西班牙語他們會開心，這很冒犯，請講英語或葡萄牙語。
+    * 🚫 **用餐**：不要在麵包上塗奶油後咬一口，應撕一小塊塗一小塊吃。
+    """,
+    "奧地利": """
+    * 🚫 **乾杯**：乾杯時一定要看著對方的眼睛，否則會招致厄運。
+    * 🚫 **稱謂**：非常重視頭銜，稱呼人時最好加上學位或職稱。
+    """,
 
-genai.configure(api_key=GEMINI_API_KEY)
-model = genai.GenerativeModel('models/gemini-2.0-flash')
+    # === 美洲 ===
+    "美國": """
+    * 🚫 **小費**：餐廳務必給15%-25%小費，不給是非常粗魯的。
+    * 🚫 **警察**：被攔檢時手放方向盤，不可亂動。
+    * 🚫 **距離**：排隊或交談保持距離，不要貼太近。
+    """,
+    "加拿大": """
+    * 🚫 **比較**：不要總是把他們跟美國人混為一談。
+    * 🚫 **小費**：與美國一樣，服務業通常需要給小費。
+    """,
+    "墨西哥": """
+    * 🚫 **飲水**：絕對不要喝自來水（Tap Water）。
+    * 🚫 **稱呼**：不要直呼其名，使用 Señor/Señora 表示尊重。
+    * 🚫 **治安**：避免搭乘非正規計程車。
+    """,
+    "巴西": """
+    * 🚫 **OK手勢**：比「OK」在巴西等同於比中指，非常髒。
+    * 🚫 **準時**：社交聚會通常會晚到，準時反而奇怪（但商務除外）。
+    * 🚫 **頂級除毛**：這不是禁忌，但海灘上穿著過於保守反而會被盯著看。
+    """,
+    
+    # === 大洋洲 ===
+    "澳洲": """
+    * 🚫 **副駕駛座**：搭計程車如果只有一人，通常習慣坐前座（表示平等），坐後座像把司機當僕人。
+    * 🚫 **小費**：澳洲沒有強制小費文化。
+    * 🚫 **防曬**：這不是禁忌但是生存法則，澳洲紫外線極強。
+    """,
+    "紐西蘭": """
+    * 🚫 **奇異鳥**：Kiwi 是鳥或人，Kiwifruit 才是水果，別搞混。
+    * 🚫 **毛利文化**：不要隨意模仿毛利戰舞（Haka）或觸摸雕刻。
+    """,
 
-def get_raw_content(url):
-    try:
-        user_agents = [
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
-            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/90.0.4430.93 Safari/537.36'
-        ]
-        headers = {'User-Agent': random.choice(user_agents)}
-        response = requests.get(url, headers=headers, timeout=5)
-        if response.status_code != 200: return None
-        soup = BeautifulSoup(response.text, 'html.parser')
-        for tag in soup(["script", "style", "nav", "footer"]):
-            tag.extract()
-        return " ".join(soup.get_text().split())[:8000]
-    except:
-        return None
-
-def analyze_with_ai(location, text_data):
-    prompt = f"""
-    閱讀這篇關於「{location}」的文章，列出 3-5 點「當地旅遊禁忌」。
-    格式：每點用圓點符號，不要標題，內容精簡。
-    若無關回傳 "無"。
-    文章：{text_data}
+    # === 中東/非洲 ===
+    "杜拜": """
+    * 🚫 **禁酒**：僅限特定場所飲酒，公共場合醉酒會坐牢。
+    * 🚫 **齋戒月**：齋戒月白天在公共場合不可飲食。
+    * 🚫 **親熱**：禁止公共場合擁抱、接吻。
+    """,
+    "埃及": """
+    * 🚫 **左手**：視為不潔，勿用左手進食。
+    * 🚫 **親熱**：非常保守，公共場合避免親密接觸。
+    * 🚫 **拍照**：嚴禁拍攝軍警人員或設施。
     """
-    try:
-        response = model.generate_content(prompt)
-        return response.text.strip()
-    except:
-        return "無"
+}
+# ===============================================
 
-def google_search(query):
-    try:
-        service = build("customsearch", "v1", developerKey=SEARCH_API_KEY)
-        res = service.cse().list(q=query, cx=CSE_ID, num=5).execute()
-        return res.get('items', [])
-    except:
-        return []
+def search_in_db(query):
+    """從資料庫搜尋地點"""
+    query = query.strip()
+    
+    # 搜尋邏輯：
+    # 1. 直接比對 (例如輸入 "Japan" 或 "日本")
+    # 2. 模糊比對 (例如輸入 "我想去日本")
+    
+    found_countries = []
+    
+    for country, taboo_info in TABOO_DB.items():
+        if country in query:
+            found_countries.append((country, taboo_info))
+            
+    # 如果找到多個（比較少見），回傳第一個
+    if found_countries:
+        return found_countries[0]
+            
+    return None, None
 
 # === 網頁介面設計 ===
-st.title("🌍 當地禁忌 AI 搜查官")
-st.write("輸入你想去的地點，AI 會幫你掃描並整理出不能做的禁忌。")
+st.title("🌍 旅遊禁忌搜查官 ")
+st.markdown("收錄全球熱門旅遊國家的禁忌百科全書！")
 
 # 輸入框
-location = st.text_input("請輸入地點 (例如：日本、杜拜、埃及)", "")
+location = st.text_input("請輸入你想去的國家", placeholder="例如：日本、義大利、巴西...")
 
 # 按鈕與邏輯
-if st.button("開始分析") and location:
-    with st.spinner(f'正在全網搜索關於「{location}」的資料...'):
-        results = google_search(f"{location} 旅遊 禁忌")
+if st.button("查詢禁忌", type="primary"):
+    if location:
+        country, result = search_in_db(location)
         
-        found = False
-        for item in results:
-            content = get_raw_content(item.get('link'))
-            if content:
-                summary = analyze_with_ai(location, content)
-                if summary and "無" not in summary and len(summary) > 10:
-                    st.success("分析完成！")
-                    st.markdown(f"### 🚫 【{location}】禁忌重點：")
-                    st.markdown(summary)
-                    st.caption(f"資料來源：{item.get('title')}")
-                    found = True
-                    break
-        
-        if not found:
-            st.error("抱歉，找不到相關且可讀取的禁忌資訊。")
+        if result:
+            st.success(f"找到關於「{country}」的資料了！")
+            st.divider()
+            st.subheader(f"🚫 【{country}】旅遊禁忌重點")
+            st.markdown(result)
+        else:
+            st.error("抱歉，暫時沒有搜查到該地點的禁忌內容。")
+    else:
+        st.warning("請先輸入地點喔！")
